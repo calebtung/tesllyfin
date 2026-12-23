@@ -8,6 +8,7 @@ import {
   sanitizeHlsRequestUrl,
   secondsToSlider,
   skipBy,
+  SKIP_SECONDS,
   sliderToSeconds,
   stripStartTimeTicks,
 } from "../src/player/seek";
@@ -22,8 +23,9 @@ describe("timeline seeking", () => {
   it("maps the range slider onto the full item duration", () => {
     expect(sliderToSeconds(500, 4875)).toBeCloseTo(2437.5);
     expect(secondsToSlider(2437.5, 4875)).toBe(500);
-    expect(skipBy(40, 30, 4875)).toBe(70);
-    expect(skipBy(10, -30, 4875)).toBe(0);
+    expect(SKIP_SECONDS).toBe(10);
+    expect(skipBy(40, SKIP_SECONDS, 4875)).toBe(50);
+    expect(skipBy(5, -SKIP_SECONDS, 4875)).toBe(0);
   });
 
   it("keeps the full RunTimeTicks duration after a startTimeTicks seek", () => {

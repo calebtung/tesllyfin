@@ -1,6 +1,6 @@
 export const DEFAULT_HLS_SEGMENT_SECONDS = 3;
 export const SEEK_DEBOUNCE_MS = 180;
-export const SKIP_SECONDS = 30;
+export const SKIP_SECONDS = 10;
 
 export function clampTime(seconds: number, duration: number): number {
   if (!Number.isFinite(seconds)) return 0;

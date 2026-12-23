@@ -96,7 +96,7 @@ try {
   await page.waitForTimeout(400);
   const afterSkip = await page.textContent("#time-label");
   if (!afterSkip || afterSkip.startsWith("0:00")) {
-    throw new Error(`+30s skip did not advance playback, got ${afterSkip}`);
+    throw new Error(`+10s skip did not advance playback, got ${afterSkip}`);
   }
 
   await page.$eval("#seek-bar", (input) => {
