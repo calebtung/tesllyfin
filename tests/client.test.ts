@@ -100,4 +100,28 @@ describe("Jellyfin API client", () => {
     await expect(client.getMediaSegments("item-1")).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("sends keepalive stop and encoding teardown requests", () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new JellyfinClient({
+      serverUrl: "https://jellyfin.example.com",
+      deviceId: "dev",
+      accessToken: "tok",
+      userId: "user-1",
+    });
+    client.reportStoppedKeepalive({
+      ItemId: "item-1",
+      PlaySessionId: "ps",
+      MediaSourceId: "ms",
+      PositionTicks: 10,
+    });
+    client.stopEncodingKeepalive("ps");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[1]?.keepalive).toBe(true);
+    expect(fetchMock.mock.calls[1]?.[1]?.keepalive).toBe(true);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/Sessions/Playing/Stopped");
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("/Videos/ActiveEncodings");
+  });
 });
+
