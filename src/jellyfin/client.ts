@@ -264,6 +264,31 @@ export class JellyfinClient {
     });
   }
 
+  keepaliveRequest(path: string, init: RequestInit & { query?: QueryParams } = {}): void {
+    const { query, ...rest } = init;
+    const headers = this.headers(rest.headers);
+    if (rest.body && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    void fetch(this.url(path, query), { ...rest, headers, keepalive: true }).catch(() => {
+      // Unload teardown cannot surface network errors.
+    });
+  }
+
+  reportStoppedKeepalive(payload: Record<string, unknown>): void {
+    this.keepaliveRequest("/Sessions/Playing/Stopped", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  stopEncodingKeepalive(playSessionId: string): void {
+    this.keepaliveRequest("/Videos/ActiveEncodings", {
+      method: "DELETE",
+      query: { deviceId: this.deviceId, playSessionId },
+    });
+  }
+
   async getMediaSegments(itemId: string, signal?: AbortSignal): Promise<MediaSegment[]> {
     const wanted = new Set(["Intro", "Outro", "Recap", "Preview", "Commercial"]);
     const filter = (items: MediaSegment[] | undefined) =>

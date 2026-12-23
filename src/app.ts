@@ -4,6 +4,7 @@ import { clear, el } from "./ui/dom";
 import { validateServerUrl, formatTime, ticksToSeconds, secondsToTicks } from "./url";
 import { resolveDisplayDuration, skipBy, sliderToSeconds, secondsToSlider, SKIP_SECONDS, createSeekDebouncer } from "./player/seek";
 import { isAbortError, PlaybackSession } from "./player/session";
+import { PageExitTeardown } from "./player/exit";
 import {
   clearSession,
   getDeviceId,
@@ -518,6 +519,7 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   let playSessionId = "";
   let mediaSourceId = "";
   let progressTimer: number | null = null;
+  let pageExit: PageExitTeardown | null = null;
   let nextEpisode: BaseItem | null = null;
   let quality = (loadQuality() as QualityId) || "medium";
   let audioStreams: MediaStream[] = [];
@@ -589,6 +591,23 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
       // ignore
     }
   };
+
+  if (!demo && client) {
+    pageExit = new PageExitTeardown({
+      client,
+      getSession: () => {
+        if (closed || demo || !playSessionId) return null;
+        return {
+          demo,
+          itemId: item.Id,
+          mediaSourceId,
+          playSessionId,
+          positionTicks: secondsToTicks(currentTime()),
+        };
+      },
+    });
+    pageExit.attach();
+  }
 
   const seekTo = async (seconds: number) => {
     const target = skipBy(seconds, 0, duration() || seconds);
@@ -848,6 +867,8 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
 
   playerCleanup = async () => {
     closed = true;
+    pageExit?.markStopped();
+    pageExit = null;
     seekDebouncer.cancel();
     playbackSession.close();
     if (demoTimer) window.clearInterval(demoTimer);

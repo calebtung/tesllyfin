@@ -44,7 +44,7 @@ The primary branch is `master`. `.github/workflows/deploy.yml` builds and deploy
 3. Demux with Mediabunny.
 4. Decode video with `VideoDecoder` and draw frames to `<canvas>`.
 5. Decode audio with `AudioDecoder` and schedule buffers on `AudioContext`.
-6. Report progress to `/Sessions/Playing*` and tear down the transcode with `DELETE /Videos/ActiveEncodings`.
+6. Report progress to `/Sessions/Playing*` and tear down the transcode with `DELETE /Videos/ActiveEncodings`. Closing the tab or leaving the Tesla browser sends the same stop and encoding-delete calls with `fetch(..., { keepalive: true })` so Jellyfin does not wait for a session timeout.
 
 Quality tiers: Auto, Low (~0.7 Mbps), Medium (~1.5 Mbps, default), High (~3 Mbps), Ultra (~5.5 Mbps).
 
