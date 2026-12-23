@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTime, joinUrl, secondsToTicks, ticksToSeconds, validateServerUrl, withApiKey } from "../src/url";
+import { applyQuery, formatTime, joinUrl, secondsToTicks, ticksToSeconds, validateServerUrl, withApiKey } from "../src/url";
 
 describe("validateServerUrl", () => {
   it("accepts https URLs and strips trailing slashes", () => {
@@ -40,5 +40,12 @@ describe("url helpers", () => {
     expect(secondsToTicks(1.5)).toBe(15_000_000);
     expect(formatTime(75)).toBe("1:15");
     expect(formatTime(3661)).toBe("1:01:01");
+  });
+
+  it("appends repeated query parameters for ASP.NET array binding", () => {
+    const url = applyQuery(new URL("https://jellyfin.example.com/MediaSegments/1"), {
+      includeSegmentTypes: ["Intro", "Outro"],
+    });
+    expect(url.searchParams.getAll("includeSegmentTypes")).toEqual(["Intro", "Outro"]);
   });
 });

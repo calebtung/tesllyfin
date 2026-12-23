@@ -53,6 +53,25 @@ export function withApiKey(url: string, token: string): string {
   return parsed.toString();
 }
 
+export type QueryValue = string | number | boolean | undefined | null;
+export type QueryParams = Record<string, QueryValue | QueryValue[]>;
+
+export function applyQuery(target: URL, query?: QueryParams): URL {
+  if (!query) return target;
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === "") continue;
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (entry === undefined || entry === null || entry === "") continue;
+        target.searchParams.append(key, String(entry));
+      }
+      continue;
+    }
+    target.searchParams.set(key, String(value));
+  }
+  return target;
+}
+
 export function ticksToSeconds(ticks: number | undefined | null): number {
   if (!ticks) return 0;
   return ticks / 10_000_000;

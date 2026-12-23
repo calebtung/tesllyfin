@@ -1,4 +1,4 @@
-import { joinUrl, withApiKey } from "../url";
+import { applyQuery, joinUrl, withApiKey, type QueryParams } from "../url";
 import type {
   AuthResult,
   BaseItem,
@@ -71,20 +71,15 @@ export class JellyfinClient {
     };
   }
 
-  url(path: string, query?: Record<string, string | number | boolean | undefined | null>): string {
+  url(path: string, query?: QueryParams): string {
     const target = new URL(joinUrl(this.serverUrl, path));
-    if (query) {
-      for (const [key, value] of Object.entries(query)) {
-        if (value === undefined || value === null || value === "") continue;
-        target.searchParams.set(key, String(value));
-      }
-    }
+    applyQuery(target, query);
     return target.toString();
   }
 
   async request<T>(
     path: string,
-    init: RequestInit & { query?: Record<string, string | number | boolean | undefined | null> } = {},
+    init: RequestInit & { query?: QueryParams } = {},
   ): Promise<T> {
     const { query, ...rest } = init;
     const headers = this.headers(rest.headers);
@@ -269,16 +264,23 @@ export class JellyfinClient {
     });
   }
 
-  async getMediaSegments(itemId: string): Promise<MediaSegment[]> {
+  async getMediaSegments(itemId: string, signal?: AbortSignal): Promise<MediaSegment[]> {
+    const wanted = new Set(["Intro", "Outro", "Recap", "Preview", "Commercial"]);
+    const filter = (items: MediaSegment[] | undefined) =>
+      (items ?? []).filter((segment) => !segment.Type || wanted.has(segment.Type));
     try {
       const result = await this.request<QueryResult<MediaSegment>>(`/MediaSegments/${itemId}`, {
-        query: {
-          includeSegmentTypes: "Intro,Outro,Recap,Preview,Commercial",
-        },
+        query: { includeSegmentTypes: [...wanted] },
+        signal,
       });
-      return result.Items ?? [];
+      return filter(result.Items);
     } catch {
-      return [];
+      try {
+        const result = await this.request<QueryResult<MediaSegment>>(`/MediaSegments/${itemId}`, { signal });
+        return filter(result.Items);
+      } catch {
+        return [];
+      }
     }
   }
 }

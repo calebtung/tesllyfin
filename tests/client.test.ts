@@ -37,6 +37,7 @@ describe("Jellyfin API client", () => {
       const body = JSON.parse(String(init?.body));
       expect(body.EnableDirectPlay).toBe(false);
       expect(body.DeviceProfile.TranscodingProfiles[0].VideoCodec).toBe("h264");
+      expect(body.StartTimeTicks).toBe(24_375_000_000);
       return new Response(JSON.stringify({ MediaSources: [], PlaySessionId: "ps" }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -49,7 +50,54 @@ describe("Jellyfin API client", () => {
       accessToken: "tok",
       userId: "user-1",
     });
-    const info = await client.playbackInfo("item-1", { quality: "medium" });
+    const info = await client.playbackInfo("item-1", { quality: "medium", startTimeTicks: 24_375_000_000 });
     expect(info.PlaySessionId).toBe("ps");
+  });
+
+  it("requests MediaSegments with repeated includeSegmentTypes params", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe("/MediaSegments/item-1");
+      expect(url.searchParams.getAll("includeSegmentTypes")).toEqual([
+        "Intro",
+        "Outro",
+        "Recap",
+        "Preview",
+        "Commercial",
+      ]);
+      expect(String(input)).not.toContain("Intro%2COutro");
+      return new Response(JSON.stringify({ Items: [{ Type: "Intro", StartTicks: 0, EndTicks: 10 }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new JellyfinClient({
+      serverUrl: "https://jellyfin.example.com",
+      deviceId: "dev",
+      accessToken: "tok",
+      userId: "user-1",
+    });
+    const segments = await client.getMediaSegments("item-1");
+    expect(segments).toHaveLength(1);
+  });
+
+  it("falls back to an unfiltered MediaSegments request and fails gracefully", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.searchParams.has("includeSegmentTypes")) {
+        return new Response("One or more validation errors occurred.", { status: 400 });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new JellyfinClient({
+      serverUrl: "https://jellyfin.example.com",
+      deviceId: "dev",
+      accessToken: "tok",
+      userId: "user-1",
+    });
+    await expect(client.getMediaSegments("item-1")).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

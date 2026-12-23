@@ -3,7 +3,9 @@ import {
   audioScheduleTime,
   bufferReady,
   mediaTimeFromClock,
+  pauseClock,
   reconnectDelayMs,
+  resumeClock,
   shouldDropVideoFrame,
   shouldPrefetch,
   shouldPresentVideoFrame,
@@ -37,5 +39,14 @@ describe("A/V sync and buffer logic", () => {
   it("backs off reconnect attempts", () => {
     expect(reconnectDelayMs(0)).toBe(400);
     expect(reconnectDelayMs(10)).toBe(8000);
+  });
+
+  it("pauses and resumes from the same media timestamp", () => {
+    const playing = resumeClock({ playing: false, mediaOrigin: 0, audioOrigin: 0, pausedAt: 15 }, 4);
+    const paused = pauseClock(playing, 6);
+    expect(paused.pausedAt).toBeCloseTo(16.95);
+    expect(mediaTimeFromClock(paused, 30)).toBeCloseTo(16.95);
+    const resumed = resumeClock(paused, 30);
+    expect(mediaTimeFromClock(resumed, 31)).toBeCloseTo(17.9);
   });
 });
