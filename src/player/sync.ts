@@ -10,6 +10,33 @@ export function mediaTimeFromClock(state: ClockState, audioNow: number): number 
   return state.mediaOrigin + Math.max(0, audioNow - state.audioOrigin);
 }
 
+export function pauseClock(state: ClockState, audioNow: number): ClockState {
+  if (!state.playing) return { ...state };
+  return {
+    ...state,
+    playing: false,
+    pausedAt: mediaTimeFromClock(state, audioNow),
+  };
+}
+
+export function resumeClock(state: ClockState, audioNow: number, leadIn = 0.05): ClockState {
+  return {
+    ...state,
+    playing: true,
+    mediaOrigin: state.pausedAt,
+    audioOrigin: audioNow + leadIn,
+  };
+}
+
+export function seekClock(seconds: number): ClockState {
+  return {
+    playing: false,
+    mediaOrigin: seconds,
+    audioOrigin: 0,
+    pausedAt: seconds,
+  };
+}
+
 export function audioScheduleTime(
   mediaTimestamp: number,
   mediaOrigin: number,

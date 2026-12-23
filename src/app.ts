@@ -2,6 +2,8 @@ import QRCode from "qrcode";
 import { icons } from "./icons";
 import { clear, el } from "./ui/dom";
 import { validateServerUrl, formatTime, ticksToSeconds, secondsToTicks } from "./url";
+import { resolveDisplayDuration, skipBy, sliderToSeconds, secondsToSlider, SKIP_SECONDS, createSeekDebouncer } from "./player/seek";
+import { isAbortError, PlaybackSession } from "./player/session";
 import {
   clearSession,
   getDeviceId,
@@ -48,6 +50,13 @@ let session: Session | null = null;
 let client: JellyfinClient | null = null;
 let quickPoll: number | null = null;
 let playerCleanup: (() => Promise<void>) | null = null;
+let renderGeneration = 0;
+
+async function runPlayerCleanup(): Promise<void> {
+  const cleanup = playerCleanup;
+  playerCleanup = null;
+  if (cleanup) await cleanup();
+}
 
 export function startApp(appRoot: HTMLElement): void {
   root = appRoot;
@@ -85,10 +94,9 @@ function go(path: string): void {
 }
 
 async function render(): Promise<void> {
-  if (playerCleanup) {
-    await playerCleanup();
-    playerCleanup = null;
-  }
+  const generation = ++renderGeneration;
+  await runPlayerCleanup();
+  if (generation !== renderGeneration) return;
   if (quickPoll) {
     window.clearInterval(quickPoll);
     quickPoll = null;
@@ -106,7 +114,12 @@ async function render(): Promise<void> {
     return;
   }
   if (route.name === "play") {
-    root.append(await renderPlayer(route.id, demo));
+    const player = await renderPlayer(route.id, demo);
+    if (generation !== renderGeneration) {
+      await runPlayerCleanup();
+      return;
+    }
+    root.append(player);
     return;
   }
   const shell = el("div", { class: "shell" }, [renderHeader(demo), el("main", { class: "page", id: "page" })]);
@@ -468,16 +481,24 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   const timeLabel = el("span", { id: "time-label" }, ["0:00"]);
   const seek = el("input", { class: "seek", id: "seek-bar", type: "range", min: "0", max: "1000", value: "0" }) as HTMLInputElement;
   const playBtn = el("button", { class: "icon-btn", id: "play-pause", html: icons.pause, "aria-label": "Pause" });
+  const rewindBtn = el("button", { class: "skip-seek", id: "skip-back", "aria-label": "Back 30 seconds" }, ["-30s"]);
+  const forwardBtn = el("button", { class: "skip-seek", id: "skip-forward", "aria-label": "Forward 30 seconds" }, ["+30s"]);
   const settingsBtn = el("button", { id: "player-settings" }, ["Settings"]);
   const skipBtn = el("button", { class: "skip-btn", id: "skip-segment" }, ["Skip Intro"]);
   skipBtn.style.display = "none";
+  const backBtn = actionButton("Back", () => go(demo ? `#/demo/item/${id}` : `#/item/${id}`));
+  backBtn.id = "player-back";
   const controls = el("div", { class: "controls" }, [
     el("div", { class: "left" }, [
-      actionButton("Back", () => go(demo ? `#/demo/item/${id}` : `#/item/${id}`)),
+      backBtn,
       playBtn,
       timeLabel,
     ]),
-    settingsBtn,
+    el("div", { class: "right" }, [
+      rewindBtn,
+      forwardBtn,
+      settingsBtn,
+    ]),
   ]);
   const sheet = el("div", { class: "sheet", id: "player-sheet" });
   sheet.style.display = "none";
@@ -487,6 +508,11 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   let demoTime = demo ? 0 : ticksToSeconds(item.UserData?.PlaybackPositionTicks);
   let demoDuration = ticksToSeconds(item.RunTimeTicks) || 120;
   let demoPaused = false;
+  let userPaused = false;
+  let seekingUi = false;
+  let closed = false;
+  const playbackSession = new PlaybackSession();
+  const seekDebouncer = createSeekDebouncer();
   let cues: VttCue[] = [];
   let segments: MediaSegment[] = [];
   let playSessionId = "";
@@ -506,13 +532,14 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   };
 
   const currentTime = () => (demo ? demoTime : engine?.currentTime ?? 0);
-  const duration = () => (demo ? demoDuration : engine?.getDuration() || ticksToSeconds(item.RunTimeTicks));
+  const duration = () =>
+    demo ? demoDuration : resolveDisplayDuration(ticksToSeconds(item.RunTimeTicks), engine?.getDuration() ?? 0);
 
   const updateUi = () => {
     const now = currentTime();
     const dur = duration() || 1;
     timeLabel.textContent = `${formatTime(now)} / ${formatTime(dur)}`;
-    seek.value = String(Math.round((now / dur) * 1000));
+    if (!seekingUi) seek.value = String(secondsToSlider(now, dur));
     const cue = cueAtTime(cues, now);
     subs.textContent = cue?.text ?? "";
     const active = segments.find((segment) => {
@@ -564,12 +591,38 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   };
 
   const seekTo = async (seconds: number) => {
+    const target = skipBy(seconds, 0, duration() || seconds);
     if (demo) {
-      demoTime = Math.max(0, Math.min(demoDuration, seconds));
+      demoTime = target;
       updateUi();
       return;
     }
-    await startRealPlayback(seconds);
+    if (closed) return;
+    if (engine) {
+      seekingUi = true;
+      setOverlay("Buffering...");
+      try {
+        await engine.seek(target);
+        if (userPaused) engine.pause();
+        updateUi();
+      } catch (error) {
+        if (!closed && !isAbortError(error)) {
+          await startRealPlayback(target);
+        }
+      } finally {
+        seekingUi = false;
+        updateUi();
+      }
+      return;
+    }
+    await startRealPlayback(target);
+  };
+
+  const queueSeek = (seconds: number) => {
+    seekDebouncer.schedule(seconds, (target, generation) => {
+      if (!seekDebouncer.isCurrent(generation) || closed) return;
+      void seekTo(target);
+    });
   };
 
   const startDemoPlayback = () => {
@@ -603,13 +656,15 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   };
 
   const startRealPlayback = async (startSeconds: number) => {
-    if (!client) return;
+    if (!client || closed) return;
+    const op = playbackSession.begin();
     setOverlay("Starting transcode...");
     if (engine) {
       await engine.destroy();
       engine = null;
     }
     await teardownTranscode();
+    if (!playbackSession.isCurrent(op.generation) || closed) return;
     const info = await client.playbackInfo(item.Id, {
       quality,
       startTimeTicks: secondsToTicks(startSeconds),
@@ -618,6 +673,11 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
       burnInSubtitles: burnIn,
       mediaSourceId: mediaSourceId || undefined,
     });
+    if (!playbackSession.isCurrent(op.generation) || closed) {
+      playSessionId = info.PlaySessionId;
+      await teardownTranscode();
+      return;
+    }
     const source = info.MediaSources[0];
     if (!source?.TranscodingUrl) throw new Error("Jellyfin did not return an HLS transcode URL.");
     playSessionId = info.PlaySessionId;
@@ -625,12 +685,14 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
     audioStreams = (source.MediaStreams ?? []).filter((stream) => stream.Type === "Audio");
     subtitleStreams = (source.MediaStreams ?? []).filter((stream) => stream.Type === "Subtitle");
     const hlsUrl = client.resolveTranscodeUrl(source.TranscodingUrl);
-    engine = new PlayerEngine({
+    const nextEngine = new PlayerEngine({
       canvas,
       hlsUrl,
       headers: client.mediaHeaders(),
       startOffset: startSeconds,
+      durationHint: resolveDisplayDuration(ticksToSeconds(item.RunTimeTicks), ticksToSeconds(source.RunTimeTicks)),
       onStatus: (status: PlayerStatus, detail) => {
+        if (closed || !playbackSession.isCurrent(op.generation)) return;
         if (status === "reconnecting") setOverlay(detail || "Waiting to reconnect...");
         else if (status === "buffering" || status === "loading") setOverlay("Buffering...");
         else if (status === "error") setOverlay(detail || "Playback error");
@@ -640,11 +702,18 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
       onTime: () => updateUi(),
       onError: (error) => setOverlay(error.message),
     });
-    await engine.start();
+    engine = nextEngine;
+    await nextEngine.start();
+    if (!playbackSession.isCurrent(op.generation) || closed) {
+      await nextEngine.destroy();
+      if (engine === nextEngine) engine = null;
+      return;
+    }
+    if (userPaused) nextEngine.pause();
     await report("start");
     if (progressTimer) window.clearInterval(progressTimer);
     progressTimer = window.setInterval(() => {
-      void report("progress", false);
+      void report("progress", userPaused);
     }, 10000);
     if (!burnIn && selectedSub != null && selectedSub >= 0) {
       const stream = subtitleStreams.find((entry) => entry.Index === selectedSub);
@@ -655,7 +724,7 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
     } else {
       cues = [];
     }
-    segments = await client.getMediaSegments(item.Id);
+    segments = await client.getMediaSegments(item.Id, op.signal);
     if (item.SeriesId) nextEpisode = await client.getNextEpisode(item.SeriesId, item.Id);
   };
 
@@ -671,30 +740,60 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
       if (demo) startDemoPlayback();
       else await startRealPlayback(ticksToSeconds(item.UserData?.PlaybackPositionTicks));
     } catch (error) {
+      if (closed || isAbortError(error)) return;
       setOverlay(error instanceof Error ? error.message : "Could not start playback");
     }
+  };
+
+  const setPausedUi = (paused: boolean) => {
+    userPaused = paused;
+    playBtn.innerHTML = paused ? icons.play : icons.pause;
+    playBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
   };
 
   playBtn.addEventListener("click", () => {
     if (demo) {
       demoPaused = !demoPaused;
-      playBtn.innerHTML = demoPaused ? icons.play : icons.pause;
+      setPausedUi(demoPaused);
       return;
     }
     if (!engine) return;
-    if (playBtn.innerHTML === icons.pause) {
+    if (!userPaused) {
       engine.pause();
-      playBtn.innerHTML = icons.play;
+      setPausedUi(true);
       void report("progress", true);
     } else {
       void engine.play();
-      playBtn.innerHTML = icons.pause;
+      setPausedUi(false);
     }
   });
 
-  seek.addEventListener("change", () => {
+  const previewSeek = () => {
+    seekingUi = true;
     const dur = duration() || 1;
-    void seekTo((Number(seek.value) / 1000) * dur);
+    const target = sliderToSeconds(Number(seek.value), dur);
+    timeLabel.textContent = `${formatTime(target)} / ${formatTime(dur)}`;
+  };
+  const commitSeek = () => {
+    const dur = duration() || 1;
+    const target = sliderToSeconds(Number(seek.value), dur);
+    seekingUi = false;
+    queueSeek(target);
+  };
+  seek.addEventListener("pointerdown", () => {
+    seekingUi = true;
+  });
+  seek.addEventListener("input", previewSeek);
+  seek.addEventListener("change", commitSeek);
+  seek.addEventListener("pointerup", () => {
+    if (seekingUi) commitSeek();
+  });
+
+  rewindBtn.addEventListener("click", () => {
+    queueSeek(skipBy(currentTime(), -SKIP_SECONDS, duration()));
+  });
+  forwardBtn.addEventListener("click", () => {
+    queueSeek(skipBy(currentTime(), SKIP_SECONDS, duration()));
   });
 
   settingsBtn.addEventListener("click", () => {
@@ -748,13 +847,20 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   });
 
   playerCleanup = async () => {
+    closed = true;
+    seekDebouncer.cancel();
+    playbackSession.close();
     if (demoTimer) window.clearInterval(demoTimer);
+    demoTimer = null;
     if (progressTimer) window.clearInterval(progressTimer);
+    progressTimer = null;
+    const activeEngine = engine;
+    engine = null;
     if (!demo) {
       await report("stop", true);
       await teardownTranscode();
     }
-    await engine?.destroy();
+    await activeEngine?.destroy();
   };
 
   return wrap;

@@ -196,6 +196,13 @@ a { color: var(--accent); }
   bottom: 0;
 }
 .controls .left { margin-right: auto; display: flex; gap: 10px; align-items: center; }
+.controls .right { display: flex; gap: 10px; align-items: center; margin-left: auto; }
+.skip-seek {
+  min-width: var(--tap);
+  min-height: var(--tap);
+  font-weight: 800;
+  font-size: 20px;
+}
 .seek {
   position: absolute;
   left: 12px;
