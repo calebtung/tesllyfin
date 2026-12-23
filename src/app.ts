@@ -481,8 +481,8 @@ async function renderPlayer(id: string, demo: boolean): Promise<HTMLElement> {
   const timeLabel = el("span", { id: "time-label" }, ["0:00"]);
   const seek = el("input", { class: "seek", id: "seek-bar", type: "range", min: "0", max: "1000", value: "0" }) as HTMLInputElement;
   const playBtn = el("button", { class: "icon-btn", id: "play-pause", html: icons.pause, "aria-label": "Pause" });
-  const rewindBtn = el("button", { class: "skip-seek", id: "skip-back", "aria-label": "Back 30 seconds" }, ["-30s"]);
-  const forwardBtn = el("button", { class: "skip-seek", id: "skip-forward", "aria-label": "Forward 30 seconds" }, ["+30s"]);
+  const rewindBtn = el("button", { class: "skip-seek", id: "skip-back", "aria-label": `Back ${SKIP_SECONDS} seconds` }, [`-${SKIP_SECONDS}s`]);
+  const forwardBtn = el("button", { class: "skip-seek", id: "skip-forward", "aria-label": `Forward ${SKIP_SECONDS} seconds` }, [`+${SKIP_SECONDS}s`]);
   const settingsBtn = el("button", { id: "player-settings" }, ["Settings"]);
   const skipBtn = el("button", { class: "skip-btn", id: "skip-segment" }, ["Skip Intro"]);
   skipBtn.style.display = "none";
